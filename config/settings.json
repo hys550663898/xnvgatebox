@@ -17,6 +17,6 @@
   "edge_adapter": "edgetunnel-globalproxy-v1",
   "edge_port": 443,
   "edge_base_path": "/",
-  "consumer_asns": ["AS7922", "AS20115", "AS7018", "AS4713", "AS2516", "AS4766", "AS18126", "AS17676", "AS17506"],
-  "consumer_isp_patterns": ["Comcast", "Xfinity", "Spectrum", "Charter", "AT&T", "Verizon", "Cox Communications", "CenturyLink", "Lumen", "Frontier Communications", "Optimum", "Altice", "Mediacom", "Windstream", "NTT", "KDDI", "JCOM", "SoftBank", "Sony Network Communications", "ARTERIA", "Chubu Telecommunications", "Asahi Net", "QTnet", "STNet", "Kurashiki Cable", "Korea Telecom", "SK Broadband", "LG Uplus", "SK Telecom"]
+  "consumer_asns": ["AS7922", "AS20115", "AS7018", "AS4713", "AS2516", "AS4766"],
+  "consumer_isp_patterns": ["Comcast", "Spectrum", "Charter", "AT&T", "NTT", "KDDI", "Korea Telecom"]
 }

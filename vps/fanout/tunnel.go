@@ -258,7 +258,7 @@ func (t *Tunnel) teardownNetns() {
 func (t *Tunnel) startOpenVPN(dir string) error {
 	ns := t.nsName()
 	cfgPath := filepath.Join(dir, ns+".ovpn")
-	if err := os.WriteFile(cfgPath, []byte(sanitizeOpenVPNConfig(t.Node.Config)), 0600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(t.Node.Config), 0600); err != nil {
 		return fmt.Errorf("写配置失败: %w", err)
 	}
 	authPath := filepath.Join(dir, "auth.txt")
@@ -270,7 +270,6 @@ func (t *Tunnel) startOpenVPN(dir string) error {
 	ctx := t.workContext()
 	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", ns, "openvpn",
 		"--config", cfgPath,
-		"--script-security", "0",
 		"--auth-user-pass", authPath,
 		"--auth-nocache",
 		"--dev", "tun0",
@@ -503,51 +502,4 @@ func (t *Tunnel) stopWithCleanup(cleanup func()) {
 		t.ovpn = nil
 	}
 	cleanup()
-}
-
-// sanitizeOpenVPNConfig strips directives that execute local commands or
-// open local control channels from an untrusted volunteer profile before it
-// is handed to OpenVPN (which runs as root inside the namespace). Inline
-// <ca>/<cert>/<key> blocks pass through untouched. Combined with
-// --script-security 0 on the command line, a hostile profile cannot run
-// code even if a directive is missed here.
-func sanitizeOpenVPNConfig(config string) string {
-	dangerous := map[string]bool{
-		"up": true, "down": true, "route-up": true, "route-pre-down": true,
-		"ipchange": true, "learn-address": true, "client-connect": true,
-		"client-disconnect": true, "auth-user-pass-verify": true,
-		"tls-verify": true, "plugin": true, "management": true,
-		"script-security": true, "setenv": true, "setenv-safe": true,
-		"config": true, "cd": true, "chroot": true, "daemon": true,
-		"log": true, "log-append": true, "status": true,
-		"writepid": true, "tmp-dir": true, "auth-user-pass": true,
-	}
-	var out []string
-	inBlock := false
-	for _, line := range strings.Split(config, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") && !strings.HasPrefix(trimmed, "</") {
-			inBlock = true
-			out = append(out, line)
-			continue
-		}
-		if strings.HasPrefix(trimmed, "</") {
-			inBlock = false
-			out = append(out, line)
-			continue
-		}
-		if !inBlock && trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, ";") {
-			fields := strings.Fields(strings.TrimPrefix(trimmed, "--"))
-			if len(fields) == 0 {
-				// A bare "--" line carries no directive; drop it rather
-				// than index an empty field list or hand it to OpenVPN.
-				continue
-			}
-			if dangerous[strings.ToLower(fields[0])] {
-				continue
-			}
-		}
-		out = append(out, line)
-	}
-	return strings.Join(out, "\n")
 }

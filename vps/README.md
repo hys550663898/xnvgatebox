@@ -48,11 +48,11 @@ curl -fsSL https://raw.githubusercontent.com/hanhaoops/xnvgatebox/v0.9.6/vps/ins
 
 每次建连时，将 namespace 内两个 HTTPS Echo 得到的基线 IP 交给同一 Python intelligence adapter 和 classifier，再独立检查固定 SOCKS 端口的 actual IP。只有 expected、画像 IP、actual 三者一致才发布该 Slot 的运行证据；画像查询本身不证明隧道或公开订阅可用。
 
-画像服务默认使用内置的免费 IPQuery 适配器（api.ipquery.io，无需 key），开箱即可判定 hosting/proxy/mobile 与消费级 ISP；IPQuery 无 residential 标记，最高判到 likely_residential，strict 仍需能断言 is_residential 的服务。proxy/VPN 标记为真时直接排除家宽分类。查询失败、字段不足或证据过期时，类型显示 `unknown`，不继承 SSTP 画像或来源主机的住宅标签。API 返回部分字段时，缺失布尔值仍为 null；国家、ASN、ISP 和类型以实际 OpenVPN 出口为对象。管理页在 Slot 下展示实际画像，候选表中的国家和延迟明确标为来源信息。
+画像服务可选，默认没有配置。查询失败、字段不足或证据过期时，类型显示 `unknown`，不继承 SSTP 画像或来源主机的住宅标签。API 返回部分字段时，缺失布尔值仍为 null；国家、ASN、ISP 和类型以实际 OpenVPN 出口为对象。管理页在 Slot 下展示实际画像，候选表中的国家和延迟明确标为来源信息。
 
 国家另有独立查询：默认按实测出口 IP 请求 `https://api.country.is/{ip}`，正常验证 HTTPS 并精确匹配返回 IP，国家证据有效一天。国家可知不等于住宅类型可知，缺少可信分类画像时仍为 unknown。私有环境文件中的 `COUNTRY_URL_TEMPLATE` 可替换兼容服务（返回 `ip` 与两位 `country`）或设空关闭；失败短暂退避，显示地区未知，不使用来源国家补证。国家查询不发送 `INTELLIGENCE_TOKEN`，也不启用本项目暂停中的 CF 部署。
 
-如需改用其他画像服务，或关闭画像查询，可在 `/etc/xnvgatebox/intelligence.env` 写入简单的 `KEY=VALUE` 配置，文件只供管理员读取（0600）。设置 `INTELLIGENCE_URL_TEMPLATE` 即切换到该服务；将其设为空值则关闭画像查询（类型保持 unknown）：
+部署时可在 `/etc/xnvgatebox/intelligence.env` 写入简单的 `KEY=VALUE` 配置，文件只供管理员读取（0600）：
 
 ```ini
 INTELLIGENCE_URL_TEMPLATE=https://<画像服务主机>/lookup/{ip}

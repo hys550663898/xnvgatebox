@@ -14,7 +14,7 @@
 
 需要 root、Linux x86_64 或 arm64（aarch64）、systemd 和可用的 TUN/network namespace。安装脚本会按机器架构自动选择对应的发布包。支持范围与各系统测试结果见 [系统兼容性](docs/LINUX_SUPPORT.md)。
 
-当前版本：[v0.17.1](https://github.com/hys550663898/xnvgatebox/releases/tag/v0.17.1)。统一安装入口支持 Debian 12/13、Ubuntu 22.04/24.04 和 CentOS Stream 9/10，amd64 与 arm64 均提供发布包（arm64 已通过 Debian 12、Ubuntu 24.04、CentOS Stream 9 自动安装测试）。六个系统已通过自动安装、更新及卸载测试；CentOS 独立 VPS 验收尚未完成。CentOS 7/8（含 Stream 8）不在支持范围。
+当前版本：[v0.16.2](https://github.com/hys550663898/xnvgatebox/releases/tag/v0.16.2)。统一安装入口支持 Debian 12/13、Ubuntu 22.04/24.04 和 CentOS Stream 9/10，amd64 与 arm64 均提供发布包（arm64 已通过 Debian 12、Ubuntu 24.04、CentOS Stream 9 自动安装测试）。六个系统已通过自动安装、更新及卸载测试；CentOS 独立 VPS 验收尚未完成。CentOS 7/8（含 Stream 8）不在支持范围。
 
 以上系统均以 root 执行同一段命令，自动选择 APT 或 DNF：
 
@@ -83,7 +83,7 @@ xnvgatebox uninstall --purge --legacy
 
 - VPN Gate 节点由志愿者提供，可用数量和国家随时变化；候选数量不等于可用出口数。
 - VPN Gate 或自定义代理故障时，对应连接阻断，不会自动改用 VPS 本机直出。
-- 国家与住宅类型分别判断，住宅类型默认经免费 IPQuery 画像判定（hosting/proxy/mobile 与消费级 ISP，最高 likely_residential）。`unknown` 表示类型未知，不能视为已验证住宅 IP；手填国家、城市和备注不是检测证据。
+- 国家与住宅类型分别判断。`unknown` 表示类型未知，不能视为已验证住宅 IP；手填国家、城市和备注不是检测证据。
 - VPS 转发的订阅和 SOCKS5 需要 VPS 持续运行；原始 SSTP 导出需消费端自行支持相应协议。
 - 管理地址、订阅和备份含私密信息，请妥善保存。公网管理建议使用 HTTPS 反向代理或 SSH 转发。
 - 当前代理链路面向 TCP / IPv4，不提供未经验证的 UDP、IPv6 或 XHTTP 支持。
