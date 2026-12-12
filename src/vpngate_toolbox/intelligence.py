@@ -1,4 +1,10 @@
-"""Optional independent HTTPS intelligence lookup with per-IP cache and budget."""
+"""HTTPS intelligence lookup with per-IP cache and budget.
+
+Provider selection: INTELLIGENCE_URL_TEMPLATE set -> that service (existing
+behaviour, optional INTELLIGENCE_TOKEN). Template explicitly empty ->
+disabled. Template unset -> built-in free IPQuery adapter, so residential
+classification works out of the box without an API key.
+"""
 from __future__ import annotations
 
 import json
@@ -7,12 +13,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .classifier import classify
+from .ipquery import IPQUERY_URL_TEMPLATE, PROVIDER as IPQUERY_PROVIDER, normalize as normalize_ipquery
 from .common import ServiceError, ToolError, digest, expires_at, get_json, https_url, is_fresh, public_ipv4, write_json
 
 
 def enrich(nodes: list, settings: dict, cache_path: Path, transport=get_json, protocol_name="sstp"):
-    template = os.getenv("INTELLIGENCE_URL_TEMPLATE", "")
-    if not template:
+    template = os.getenv("INTELLIGENCE_URL_TEMPLATE")
+    ipquery = template is None
+    if ipquery:
+        template = IPQUERY_URL_TEMPLATE
+    elif not template:
         return {"enabled": False, "queries": 0, "service_errors": []}
     if "{ip}" not in template:
         raise ToolError("intelligence_ip_placeholder_required")
@@ -24,8 +34,8 @@ def enrich(nodes: list, settings: dict, cache_path: Path, transport=get_json, pr
     if not isinstance(cache, dict):
         cache = {}
     stats = {"enabled": True, "queries": 0, "service_errors": []}
-    headers = {"X-API-Key": os.environ["INTELLIGENCE_TOKEN"]} if os.getenv("INTELLIGENCE_TOKEN") else {}
-    provider = "independent_https_" + digest(template.encode())[:12]
+    headers = {} if ipquery else ({"X-API-Key": os.environ["INTELLIGENCE_TOKEN"]} if os.getenv("INTELLIGENCE_TOKEN") else {})
+    provider = IPQUERY_PROVIDER if ipquery else "independent_https_" + digest(template.encode())[:12]
     unavailable = False
     for node in nodes:
         protocol = node["protocols"][protocol_name]
@@ -43,6 +53,8 @@ def enrich(nodes: list, settings: dict, cache_path: Path, transport=get_json, pr
             elif not unavailable and stats["queries"] < settings["intelligence_query_limit"]:
                 stats["queries"] += 1
                 raw = transport(template.replace("{ip}", quote(ip)), timeout=settings["node_timeout_seconds"], headers=headers)
+                if ipquery:
+                    raw = normalize_ipquery(raw)
             else:
                 protocol["intelligence_error"] = "intelligence_budget_or_service_unavailable"
                 continue
@@ -93,6 +105,7 @@ def profile_measured_exit(ip: str, settings: dict, cache_path: Path, protocol_na
             "ip_type": "unknown", "hosting": None, "mobile": None, "residential": None,
             "proxy": None, "vpn": None, "abuse": None, "confidence": "unknown",
             "reason": error, "intelligence_error": error,
-            "provider": "independent_https_" + digest(os.environ["INTELLIGENCE_URL_TEMPLATE"].encode())[:12]
-                        if os.getenv("INTELLIGENCE_URL_TEMPLATE") else None,
+            "provider": ("independent_https_" + digest(os.environ["INTELLIGENCE_URL_TEMPLATE"].encode())[:12]
+                        if os.getenv("INTELLIGENCE_URL_TEMPLATE")
+                        else IPQUERY_PROVIDER if "INTELLIGENCE_URL_TEMPLATE" not in os.environ else None),
             "intelligence_status": "not_configured" if not stats["enabled"] else "failed"}

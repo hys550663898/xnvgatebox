@@ -11,6 +11,8 @@ from .common import ToolError, https_url
 
 OFFICIAL_PRIMARY_URL = 'https://www.vpngate.net/api/iphone/'
 OFFICIAL_BACKUP_URL = 'https://download.vpngate.jp/api/iphone/'
+BUILTIN_CONSUMER_ASNS = ['AS7922', 'AS20115', 'AS7018', 'AS4713', 'AS2516', 'AS4766', 'AS18126', 'AS17676', 'AS17506']
+BUILTIN_CONSUMER_ISP_PATTERNS = ['Comcast', 'Xfinity', 'Spectrum', 'Charter', 'AT&T', 'Verizon', 'Cox Communications', 'CenturyLink', 'Lumen', 'Frontier Communications', 'Optimum', 'Altice', 'Mediacom', 'Windstream', 'NTT', 'KDDI', 'JCOM', 'SoftBank', 'Sony Network Communications', 'ARTERIA', 'Chubu Telecommunications', 'Asahi Net', 'QTnet', 'STNet', 'Kurashiki Cable', 'Korea Telecom', 'SK Broadband', 'LG Uplus', 'SK Telecom']
 
 
 def load_env(path: Path):
@@ -50,6 +52,14 @@ def load_settings(path: Path) -> dict:
         sources = list(sources)
         sources.insert(sources.index(OFFICIAL_PRIMARY_URL)+1, OFFICIAL_BACKUP_URL)
         settings['source_urls'] = sources
+    # Union built-in consumer ISP evidence so existing pool.json files gain
+    # new patterns without losing operator additions.
+    for key, builtin in (("consumer_asns", BUILTIN_CONSUMER_ASNS),
+                         ("consumer_isp_patterns", BUILTIN_CONSUMER_ISP_PATTERNS)):
+        current = settings.get(key)
+        if not isinstance(current, list) or not all(isinstance(v, str) for v in current):
+            current = []
+        settings[key] = list(dict.fromkeys([*current, *builtin]))
     limits = {"candidate_limit": 500, "sstp_concurrency": 16, "xray_concurrency": 8,
               "node_timeout_seconds": 120, "chain_timeout_seconds": 180,
               "chain_ttl_seconds": 86400, "intelligence_ttl_seconds": 604800,

@@ -6,7 +6,7 @@ import re
 from .common import ToolError, public_ipv4, utc_now
 
 
-RULE_VERSION = "residential-1"
+RULE_VERSION = "residential-2"
 
 
 def flag(value):
@@ -40,10 +40,12 @@ def classify(raw: dict, settings: dict, provider: str, expected_ip: str) -> dict
     else:
         country = country.upper()
     consumer = asn in settings["consumer_asns"] or bool(isp and any(pattern.casefold() in isp.casefold() for pattern in settings["consumer_isp_patterns"]))
+    proxy = flag(privacy.get("is_proxy"))
+    vpn = flag(privacy.get("is_vpn"))
     dc = hosting is True or bool(kinds.intersection(("hosting", "datacenter", "data center")))
     mob = mobile is True or bool(kinds.intersection(("mobile", "cellular")))
     business = bool(kinds.intersection(("business", "enterprise", "education", "government")))
-    conflict = sum((dc, mob, business)) > 1 or (residential is True and (dc or mob or business))
+    conflict = sum((dc, mob, business)) > 1 or (residential is True and (dc or mob or business or proxy is True or vpn is True))
     ip_type, reason, confidence = "unknown", "insufficient_fields", "unknown"
     if conflict:
         reason = "conflicting_network_evidence"
@@ -53,9 +55,14 @@ def classify(raw: dict, settings: dict, provider: str, expected_ip: str) -> dict
         ip_type, reason, confidence = "mobile", "explicit_mobile", "high"
     elif business:
         ip_type, reason, confidence = "business_isp", "explicit_business", "high"
+    elif proxy is True or vpn is True:
+        # A proxy/VPN signal disqualifies residential classification even on a
+        # consumer ISP; keep the type unknown rather than inventing a label.
+        ip_type, reason, confidence = "unknown", "explicit_proxy_or_vpn_signal", "high"
     elif residential is True and hosting is False and country and asn and isp:
         ip_type, reason, confidence = "strict_residential", "explicit_residential", "high"
-    elif residential is not False and hosting is False and kind == "isp" and consumer and country and asn and isp:
+    elif (residential is not False and hosting is False and mobile is not True
+          and kind in ("isp", "") and consumer and country and asn and isp):
         ip_type, reason, confidence = "likely_residential", "consumer_isp_no_hosting", "medium"
     elif kind == "isp" and hosting is False and country and asn and isp:
         ip_type, reason, confidence = "business_isp", "isp_residential_unproven", "low"
@@ -67,7 +74,7 @@ def classify(raw: dict, settings: dict, provider: str, expected_ip: str) -> dict
         city = None
     return {"ip": expected_ip, "country": country, "city": city, "asn": asn, "isp": isp, "ip_type": ip_type,
             "hosting": hosting, "mobile": mobile, "residential": residential,
-            "proxy": flag(privacy.get("is_proxy")), "vpn": flag(privacy.get("is_vpn")),
+            "proxy": proxy, "vpn": vpn,
             "abuse": flag(privacy.get("is_abuser")), "reason": reason, "confidence": confidence,
             "provider": provider, "queried_at": utc_now(), "rule_version": RULE_VERSION,
             "raw": raw}
