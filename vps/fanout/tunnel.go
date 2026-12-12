@@ -537,8 +537,13 @@ func sanitizeOpenVPNConfig(config string) string {
 			continue
 		}
 		if !inBlock && trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, ";") {
-			directive := strings.Fields(strings.TrimPrefix(trimmed, "--"))[0]
-			if dangerous[strings.ToLower(directive)] {
+			fields := strings.Fields(strings.TrimPrefix(trimmed, "--"))
+			if len(fields) == 0 {
+				// A bare "--" line carries no directive; drop it rather
+				// than index an empty field list or hand it to OpenVPN.
+				continue
+			}
+			if dangerous[strings.ToLower(fields[0])] {
 				continue
 			}
 		}

@@ -17,6 +17,8 @@ func TestSanitizeOpenVPNConfigStripsDangerousDirectives(t *testing.T) {
 		"management 127.0.0.1 7505",
 		"script-security 2",
 		"auth-user-pass /tmp/creds",
+		"--up /tmp/evil.sh",
+		"--",
 		"<ca>",
 		"-----BEGIN CERTIFICATE-----",
 		"up-not-a-directive-inside-block",
@@ -29,6 +31,9 @@ func TestSanitizeOpenVPNConfigStripsDangerousDirectives(t *testing.T) {
 		if strings.Contains(got, banned) {
 			t.Fatalf("dangerous directive survived: %q in %q", banned, got)
 		}
+	}
+	if strings.Contains(got, "\n--\n") {
+		t.Fatalf("bare -- line survived: %q", got)
 	}
 	for _, kept := range []string{"remote 203.0.113.7 1404", "<ca>", "up-not-a-directive-inside-block", "cipher AES-128-CBC"} {
 		if !strings.Contains(got, kept) {
