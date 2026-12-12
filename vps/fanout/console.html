@@ -1507,12 +1507,22 @@
               ><button id="installSoftwareUpdate" class="primary" disabled>
                 安装更新</button
               ><a
-                href="https://github.com/hanhaoops/xnvgatebox/releases"
+                href="https://github.com/hys550663898/xnvgatebox/releases"
                 target="_blank"
                 rel="noopener"
                 >版本记录 ↗</a
               >
             </div>
+            <div class="actions" style="margin-top: 12px">
+              <label for="softwareRollbackVersion">回退版本</label>
+              <select id="softwareRollbackVersion" disabled>
+                <option value="">先点「检查更新」载入版本列表</option>
+              </select>
+              <button id="rollbackSoftware" disabled>回退到所选版本</button>
+            </div>
+            <p class="muted" style="margin-top: 8px">
+              回退会安装所选旧版完整程序并保留配置；新版独有的设置可能被忽略，连接会短暂中断。
+            </p>
             <p
               id="softwareUpdateStatus"
               class="muted"
@@ -1944,6 +1954,7 @@
         currentPage = "overview",
         toastTimer;
       let softwareRelease = null,
+        softwareReleases = null,
         softwareJob = null,
         softwarePolling = false,
         softwareSubmitting = false,
@@ -4062,6 +4073,18 @@
         $("installSoftwareUpdate").textContent = running
           ? "正在更新…"
           : "安装更新";
+        const rollbackCandidates = (softwareReleases?.releases || []).filter(
+          (r) => r.direction === "rollback",
+        );
+        $("softwareRollbackVersion").disabled =
+          running || rollbackCandidates.length === 0;
+        $("rollbackSoftware").disabled =
+          running ||
+          rollbackCandidates.length === 0 ||
+          !$("softwareRollbackVersion").value;
+        $("rollbackSoftware").textContent = running
+          ? "正在处理…"
+          : "回退到所选版本";
         $("softwareLatest").textContent = softwareRelease
           ? " · 最新正式版 " + softwareRelease.latest
           : "";
@@ -4089,6 +4112,30 @@
       $("checkSoftwareUpdate").onclick = () =>
         action(async () => {
           softwareRelease = await api("api/update/check");
+          softwareReleases = await api("api/update/releases");
+          const rollbackSelect = $("softwareRollbackVersion");
+          const candidates = (softwareReleases.releases || []).filter(
+            (r) => r.direction === "rollback",
+          );
+          rollbackSelect.replaceChildren(
+            ...(candidates.length
+              ? candidates.map((r) => {
+                  const option = document.createElement("option");
+                  option.value = r.tag;
+                  option.textContent =
+                    r.tag +
+                    (r.published_at
+                      ? "（" + r.published_at.slice(0, 10) + "）"
+                      : "");
+                  return option;
+                })
+              : [
+                  Object.assign(document.createElement("option"), {
+                    value: "",
+                    textContent: "无可回退的旧版本",
+                  }),
+                ]),
+          );
           renderSoftwareUpdate();
           $("softwareNotes").textContent =
             softwareRelease.notes || "此版本暂无附加说明。";
@@ -4126,6 +4173,33 @@
             renderSoftwareUpdate();
           }
         }, $("installSoftwareUpdate"));
+      $("softwareRollbackVersion").onchange = () => renderSoftwareUpdate();
+      $("rollbackSoftware").onclick = () =>
+        action(async () => {
+          const target = $("softwareRollbackVersion").value;
+          if (!target || softwareSubmitting) return;
+          if (
+            !confirm(
+              "将回退到 " +
+                target +
+                "：安装该旧版完整程序，连接会短暂中断，原配置与订阅保留，新版独有的设置可能被忽略。继续回退？",
+            )
+          )
+            return;
+          softwareSubmitting = true;
+          softwareCheckMessage = "";
+          renderSoftwareUpdate();
+          try {
+            const r = await api("api/update/apply", {
+              target_version: target,
+            });
+            if (r.status) softwareJob = r;
+            await loadSoftwareStatus();
+          } finally {
+            softwareSubmitting = false;
+            renderSoftwareUpdate();
+          }
+        }, $("rollbackSoftware"));
       async function loadSettings() {
         const s = await api("api/settings");
         $("settingPort").value = s.port;

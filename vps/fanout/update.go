@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,13 +23,14 @@ const updateRepo = "hys550663898/xnvgatebox"
 
 // releaseInfo 是 GitHub Releases API 里我们关心的字段。
 type releaseInfo struct {
-	TagName    string `json:"tag_name"`
-	Name       string `json:"name"`
-	Body       string `json:"body"`
-	HTMLURL    string `json:"html_url"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
-	Assets     []struct {
+	TagName     string `json:"tag_name"`
+	Name        string `json:"name"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
+	PublishedAt string `json:"published_at"`
+	Draft       bool   `json:"draft"`
+	Prerelease  bool   `json:"prerelease"`
+	Assets      []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
@@ -83,6 +85,69 @@ func fetchLatestRelease() (*releaseInfo, error) {
 		return nil, fmt.Errorf("正式发布信息无效")
 	}
 	return &rel, nil
+}
+
+// fetchReleaseList 拉取正式 release 列表（新到旧），只保留带本机架构
+// 完整包的版本，供界面选择回退目标。草稿、预发布和无包版本不出现。
+func fetchReleaseList() ([]*releaseInfo, error) {
+	url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=30", updateRepo)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "xnvgatebox-updater")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub 返回 HTTP %d", resp.StatusCode)
+	}
+	var all []*releaseInfo
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&all); err != nil {
+		return nil, err
+	}
+	list := make([]*releaseInfo, 0, len(all))
+	for _, rel := range all {
+		if rel == nil || !validReleaseTag(rel.TagName) || rel.Draft || rel.Prerelease || !releaseHasPackage(rel) {
+			continue
+		}
+		list = append(list, rel)
+	}
+	sort.Slice(list, func(i, j int) bool { return compareSemver(list[i].TagName, list[j].TagName) > 0 })
+	if len(list) > 20 {
+		list = list[:20]
+	}
+	return list, nil
+}
+
+// compareSemver 比较两个 vX.Y.Z 版本：a<b 返回 -1，相等 0，a>b 返回 1。
+// 无法解析的版本排在可解析版本之后。
+func compareSemver(a, b string) int {
+	an, aok := parseSemver(a)
+	bn, bok := parseSemver(b)
+	if aok != bok {
+		if aok {
+			return 1
+		}
+		return -1
+	}
+	if !aok {
+		return strings.Compare(a, b)
+	}
+	for i := 0; i < 3; i++ {
+		if an[i] != bn[i] {
+			if an[i] < bn[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 // checkUpdate 比对当前版本与最新 release。

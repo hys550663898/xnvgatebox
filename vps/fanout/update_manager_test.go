@@ -188,3 +188,91 @@ func TestUpdateMalformedJobAndInvalidLaunchArguments(t *testing.T) {
 		}
 	}
 }
+
+func releaseFixture(t *testing.T, tag string) *releaseInfo {
+	t.Helper()
+	r := &releaseInfo{}
+	body := `{"tag_name":"` + tag + `","published_at":"2026-01-01T00:00:00Z","assets":[{"name":"xnvgatebox-linux-` + assetArch() + `.tar.gz"},{"name":"checksums.txt"}]}`
+	if err := json.Unmarshal([]byte(body), r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func updateRollbackFixture(t *testing.T) *UpdateManager {
+	t.Helper()
+	previous := version
+	version = "v2.0.0"
+	t.Cleanup(func() { version = previous })
+	u, _ := updateFixture(t)
+	u.listReleases = func() ([]*releaseInfo, error) {
+		return []*releaseInfo{
+			releaseFixture(t, "v2.1.0"),
+			releaseFixture(t, "v2.0.0"),
+			releaseFixture(t, "v1.9.0"),
+		}, nil
+	}
+	return u
+}
+
+func TestUpdateReleasesListDirections(t *testing.T) {
+	u := updateRollbackFixture(t)
+	w := httptest.NewRecorder()
+	u.releases(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Current  string `json:"current"`
+		Releases []struct {
+			Tag       string `json:"tag"`
+			Direction string `json:"direction"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"upgrade", "current", "rollback"}
+	if out.Current != "v2.0.0" || len(out.Releases) != len(want) {
+		t.Fatalf("unexpected list: %+v", out)
+	}
+	for i, direction := range want {
+		if out.Releases[i].Direction != direction {
+			t.Fatalf("release %d direction=%s want %s", i, out.Releases[i].Direction, direction)
+		}
+	}
+}
+
+func TestUpdateApplyRollbackTargetLaunches(t *testing.T) {
+	u := updateRollbackFixture(t)
+	launched := ""
+	u.launch = func(tag, id string) error { launched = tag; return nil }
+	w := httptest.NewRecorder()
+	u.apply(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"target_version":"v1.9.0"}`)))
+	if w.Code != 202 || launched != "v1.9.0" {
+		t.Fatalf("HTTP %d launched=%q body=%s", w.Code, launched, w.Body.String())
+	}
+	j, err := u.readJob()
+	if err != nil || j.Target != "v1.9.0" || !strings.Contains(j.Message, "回退") {
+		t.Fatalf("job=%+v err=%v", j, err)
+	}
+}
+
+func TestUpdateApplyTargetRejected(t *testing.T) {
+	for _, c := range []struct {
+		target string
+		code   int
+	}{
+		{"v1.8.0", 409},           // 不在正式发布列表
+		{"v1.9.0;injection", 400}, // 标签格式无效
+		{"v2.0.0", 200},           // 已是该版本，不启动任务
+	} {
+		u := updateRollbackFixture(t)
+		u.launch = func(string, string) error { t.Fatal("rejected target launched"); return nil }
+		w := httptest.NewRecorder()
+		u.apply(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"target_version":"`+c.target+`"}`)))
+		if w.Code != c.code {
+			t.Fatalf("target %s: HTTP %d want %d body=%s", c.target, w.Code, c.code, w.Body.String())
+		}
+	}
+}

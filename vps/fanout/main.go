@@ -214,6 +214,7 @@ func main() {
 	mux.HandleFunc("/api/settings", apiSettings(auth, srv))
 	updater := newUpdateManager(*workDir)
 	mux.HandleFunc("/api/update/check", updater.check)
+	mux.HandleFunc("/api/update/releases", updater.releases)
 	mux.HandleFunc("/api/update/apply", updater.apply)
 	mux.HandleFunc("/api/update/status", updater.status)
 

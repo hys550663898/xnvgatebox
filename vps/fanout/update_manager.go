@@ -54,13 +54,14 @@ type UpdateManager struct {
 	mu                  sync.Mutex
 	workDir, statusPath string
 	latest              func() (*releaseInfo, error)
+	listReleases        func() ([]*releaseInfo, error)
 	launch              func(string, string) error
 	alive               func(UpdateJob) bool
 	ready               func() error
 }
 
 func newUpdateManager(dir string) *UpdateManager {
-	u := &UpdateManager{workDir: dir, statusPath: "/var/lib/xnvgatebox-deploy/status.json", latest: fetchLatestRelease}
+	u := &UpdateManager{workDir: dir, statusPath: "/var/lib/xnvgatebox-deploy/status.json", latest: fetchLatestRelease, listReleases: fetchReleaseList}
 	u.ready = func() error {
 		if panel, err := openPanel(); err != nil || panel.Kind() != "native" {
 			return fmt.Errorf("请使用该实例对应的部署入口更新")
@@ -164,6 +165,38 @@ func (u *UpdateManager) check(w http.ResponseWriter, r *http.Request) {
 	st := UpdateStatus{Current: version, Latest: rel.TagName, HasUpdate: versionLess(version, rel.TagName), Notes: rel.Body, URL: rel.HTMLURL, Supported: releaseHasPackage(rel)}
 	writeJSON(w, 200, st)
 }
+
+// releases 列出可安装的正式版本（新到旧）及相对当前版本的方向，
+// 界面据此提供回退到旧版本的选择。只列带本机架构完整包的版本。
+func (u *UpdateManager) releases(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(405)
+		return
+	}
+	list, err := u.listReleases()
+	if err != nil {
+		writeJSON(w, 502, map[string]string{"error": "读取版本列表失败，请稍后重试"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	items := make([]map[string]any, 0, len(list))
+	for _, rel := range list {
+		direction := "upgrade"
+		switch {
+		case rel.TagName == version:
+			direction = "current"
+		case versionLess(rel.TagName, version):
+			direction = "rollback"
+		}
+		items = append(items, map[string]any{
+			"tag":          rel.TagName,
+			"name":         rel.Name,
+			"published_at": rel.PublishedAt,
+			"direction":    direction,
+		})
+	}
+	writeJSON(w, 200, map[string]any{"current": version, "releases": items})
+}
 func (u *UpdateManager) apply(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(405)
@@ -171,6 +204,9 @@ func (u *UpdateManager) apply(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Expected string `json:"expected_version"`
+		// Target 非空表示用户明确选择的目标版本（回退到旧版或钉住
+		// 某个正式版）；为空则沿用「更新到最新正式版」。
+		Target string `json:"target_version"`
 	}
 	if r.ContentLength != 0 {
 		if readConsoleJSON(w, r, &in) != nil {
@@ -189,22 +225,57 @@ func (u *UpdateManager) apply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "已有更新任务运行"})
 		return
 	}
-	rel, err := u.latest()
-	if err != nil {
-		writeJSON(w, 502, map[string]string{"error": "检查更新失败，请稍后重试"})
-		return
-	}
-	if !validReleaseTag(rel.TagName) || rel.Draft || rel.Prerelease || !releaseHasPackage(rel) {
-		writeJSON(w, 409, map[string]string{"error": "当前架构暂无可用的正式完整包"})
-		return
-	}
-	if in.Expected != "" && in.Expected != rel.TagName {
-		writeJSON(w, 409, map[string]string{"error": "最新版本已变化，请重新检查更新"})
-		return
-	}
-	if !versionLess(version, rel.TagName) {
-		writeJSON(w, 200, map[string]any{"ok": true, "restarting": false, "message": "已经是最新版"})
-		return
+	target, message := "", "正在准备完整包更新"
+	if in.Target != "" {
+		// 明确目标版本：只接受正式发布列表中带本机完整包的版本，
+		// 回退与钉版都走同一条完整包安装链（含失败自动恢复）。
+		if !validReleaseTag(in.Target) {
+			writeJSON(w, 400, map[string]string{"error": "目标版本无效"})
+			return
+		}
+		if in.Target == version {
+			writeJSON(w, 200, map[string]any{"ok": true, "restarting": false, "message": "已经是该版本"})
+			return
+		}
+		list, err := u.listReleases()
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": "读取版本列表失败，请稍后重试"})
+			return
+		}
+		found := false
+		for _, rel := range list {
+			if rel.TagName == in.Target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeJSON(w, 409, map[string]string{"error": "目标版本不在正式发布列表中，请重新检查更新"})
+			return
+		}
+		target = in.Target
+		if versionLess(in.Target, version) {
+			message = "正在准备回退到 " + in.Target
+		}
+	} else {
+		rel, err := u.latest()
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": "检查更新失败，请稍后重试"})
+			return
+		}
+		if !validReleaseTag(rel.TagName) || rel.Draft || rel.Prerelease || !releaseHasPackage(rel) {
+			writeJSON(w, 409, map[string]string{"error": "当前架构暂无可用的正式完整包"})
+			return
+		}
+		if in.Expected != "" && in.Expected != rel.TagName {
+			writeJSON(w, 409, map[string]string{"error": "最新版本已变化，请重新检查更新"})
+			return
+		}
+		if !versionLess(version, rel.TagName) {
+			writeJSON(w, 200, map[string]any{"ok": true, "restarting": false, "message": "已经是最新版"})
+			return
+		}
+		target = rel.TagName
 	}
 	if err := u.ready(); err != nil {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
@@ -212,7 +283,7 @@ func (u *UpdateManager) apply(w http.ResponseWriter, r *http.Request) {
 	}
 	id := randomHex(12)
 	now := float64(time.Now().Unix())
-	j := UpdateJob{ID: id, Status: "running", Phase: "preparing", Target: rel.TagName, Message: "正在准备完整包更新", StartedAt: now, UpdatedAt: now, Unit: "xnvgatebox-update"}
+	j := UpdateJob{ID: id, Status: "running", Phase: "preparing", Target: target, Message: message, StartedAt: now, UpdatedAt: now, Unit: "xnvgatebox-update"}
 	if err := os.MkdirAll(filepath.Dir(u.statusPath), 0700); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "无法保存更新状态"})
 		return
@@ -222,7 +293,7 @@ func (u *UpdateManager) apply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "无法保存更新状态"})
 		return
 	}
-	if err := u.launch(rel.TagName, id); err != nil {
+	if err := u.launch(target, id); err != nil {
 		j.Status, j.Phase, j.Message = "failed", "failed", "无法启动独立更新任务，请使用命令行更新"
 		blob, _ := json.Marshal(j)
 		_ = atomicConfigWrite(u.statusPath, blob)
